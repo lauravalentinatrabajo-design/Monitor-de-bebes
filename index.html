@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitor de Bebé - Teachable Machine</title>
+    
+    <!-- TensorFlow.js -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <!-- Teachable Machine Image -->
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+    
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        
+        .container {
+            background: rgba(255, 255, 255, 0.95);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
+            text-align: center;
+            max-width: 600px;
+            width: 100%;
+        }
+        
+        h1 {
+            color: #4a5568;
+            margin-bottom: 20px;
+            font-size: 2.2em;
+            font-weight: 300;
+        }
+        
+        .status-container {
+            margin: 30px 0;
+            padding: 20px;
+            border-radius: 15px;
+            min-height: 80px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.3s ease;
+        }
+        
+        .status-sleeping {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        
+        .status-awake {
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+            animation: pulse 1s infinite;
+        }
+        
+        .status-loading {
+            background: linear-gradient(135deg, #a8edea 0%, #fed6e3 100%);
+            color: #4a5568;
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+            100% { transform: scale(1); }
+        }
+        
+        .status-text {
+            font-size: 1.8em;
+            font-weight: 500;
+            margin: 0;
+        }
+        
+        .video-container {
+            margin: 20px 0;
+            border-radius: 15px;
+            overflow: hidden;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.15);
+        }
+        
+        #video {
+            width: 100%;
+            max-width: 400px;
+            height: auto;
+            display: block;
+        }
+        
+        .controls {
+            margin-top: 20px;
+        }
+        
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 12px 25px;
+            border-radius: 25px;
+            font-size: 1em;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin: 0 10px;
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.2);
+        }
+        
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        .info {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(102, 126, 234, 0.1);
+            border-radius: 10px;
+            color: #4a5568;
+            font-size: 0.9em;
+        }
+        
+        .confidence {
+            margin-top: 10px;
+            font-size: 0.8em;
+            opacity: 0.7;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>👶 Monitor de Bebé</h1>
+        
+        <div class="status-container status-loading" id="statusContainer">
+            <p class="status-text" id="statusText">Cargando modelo...</p>
+        </div>
+        
+        <div class="video-container">
+            <video id="video" autoplay muted playsinline></video>
+        </div>
+        
+        <div class="controls">
+            <button id="startBtn" onclick="startMonitoring()">Iniciar Monitoreo</button>
+            <button id="stopBtn" onclick="stopMonitoring()" disabled>Detener</button>
+        </div>
+        
+        <div class="info">
+            <p>Este monitor utiliza inteligencia artificial para detectar si tu bebé está durmiendo o despierto.</p>
+            <p class="confidence" id="confidenceText"></p>
+        </div>
+    </div>
+
+    <script>
+        let model = null;
+        let video = null;
+        let isMonitoring = false;
+        let lastState = null;
+        let audioContext = null;
+        
+        // URL del modelo de Teachable Machine
+        const MODEL_URL = "https://teachablemachine.withgoogle.com/models/IFddklqLB/";
+        
+        // Función para crear sonido de alerta
+        function createBeepSound() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.setValueAtTime(800, audioContext.currentTime);
+            oscillator.type = 'sine';
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.5);
+        }
+        
+        // Cargar el modelo
+        async function loadModel() {
+            try {
+                const statusContainer = document.getElementById('statusContainer');
+                const statusText = document.getElementById('statusText');
+                
+                statusText.innerHTML = '<span class="loading"></span> Cargando modelo...';
+                
+                model = await tmImage.load(MODEL_URL + "model.json", MODEL_URL + "metadata.json");
+                
+                statusText.textContent = "Modelo cargado. Haz clic en 'Iniciar Monitoreo'";
+                statusContainer.className = "status-container status-loading";
+                
+                document.getElementById('startBtn').disabled = false;
+                
+            } catch (error) {
+                console.error('Error cargando el modelo:', error);
+                document.getElementById('statusText').textContent = "Error cargando el modelo. Verifica la conexión.";
+            }
+        }
+        
+        // Iniciar monitoreo
+        async function startMonitoring() {
+            try {
+                video = document.getElementById('video');
+                
+                // Solicitar acceso a la cámara
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        width: 640, 
+                        height: 480,
+                        facingMode: 'user'
+                    } 
+                });
+                
+                video.srcObject = stream;
+                
+                isMonitoring = true;
+                document.getElementById('startBtn').disabled = true;
+                document.getElementById('stopBtn').disabled = false;
+                
+                // Iniciar detección
+                detectBaby();
+                
+            } catch (error) {
+                console.error('Error accediendo a la cámara:', error);
+                alert('No se pudo acceder a la cámara. Por favor, permite el acceso a la cámara.');
+            }
+        }
+        
+        // Detener monitoreo
+        function stopMonitoring() {
+            isMonitoring = false;
+            
+            if (video && video.srcObject) {
+                const tracks = video.srcObject.getTracks();
+                tracks.forEach(track => track.stop());
+            }
+            
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').disabled = true;
+            
+            const statusContainer = document.getElementById('statusContainer');
+            const statusText = document.getElementById('statusText');
+            
+            statusText.textContent = "Monitoreo detenido";
+            statusContainer.className = "status-container status-loading";
+        }
+        
+        // Función principal de detección
+        async function detectBaby() {
+            if (!isMonitoring || !model || !video) return;
+            
+            try {
+                // Realizar predicción
+                const prediction = await model.predict(video);
+                
+                // Obtener la clase con mayor probabilidad
+                let maxProbability = 0;
+                let predictedClass = '';
+                
+                for (let i = 0; i < prediction.length; i++) {
+                    if (prediction[i].probability > maxProbability) {
+                        maxProbability = prediction[i].probability;
+                        predictedClass = prediction[i].className;
+                    }
+                }
+                
+                // Actualizar interfaz
+                updateStatus(predictedClass, maxProbability);
+                
+                // Reproducir sonido si el bebé se despierta
+                if (predictedClass.toLowerCase().includes('abierto') || predictedClass.toLowerCase().includes('open')) {
+                    if (lastState !== 'awake') {
+                        createBeepSound();
+                        lastState = 'awake';
+                    }
+                } else {
+                    lastState = 'sleeping';
+                }
+                
+            } catch (error) {
+                console.error('Error en la detección:', error);
+            }
+            
+            // Continuar detección
+            if (isMonitoring) {
+                setTimeout(detectBaby, 1000); // Detectar cada segundo
+            }
+        }
+        
+        // Actualizar estado visual
+        function updateStatus(className, confidence) {
+            const statusContainer = document.getElementById('statusContainer');
+            const statusText = document.getElementById('statusText');
+            const confidenceText = document.getElementById('confidenceText');
+            
+            // Determinar si está durmiendo o despierto basado en el nombre de la clase
+            const isSleeping = className.toLowerCase().includes('cerrado') || 
+                             className.toLowerCase().includes('closed') ||
+                             className.toLowerCase().includes('dormir') ||
+                             className.toLowerCase().includes('sleep');
+            
+            if (isSleeping) {
+                statusText.textContent = "Durmiendo 😴";
+                statusContainer.className = "status-container status-sleeping";
+            } else {
+                statusText.textContent = "¡Despierto 👶! Avisar a mamá";
+                statusContainer.className = "status-container status-awake";
+            }
+            
+            // Mostrar confianza
+            confidenceText.textContent = `Confianza: ${(confidence * 100).toFixed(1)}%`;
+        }
+        
+        // Inicializar cuando se carga la página
+        window.addEventListener('load', loadModel);
+        
+        // Manejar errores de audio
+        document.addEventListener('click', function() {
+            if (audioContext && audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+        });
+    </script>
+</body>
+</html>
